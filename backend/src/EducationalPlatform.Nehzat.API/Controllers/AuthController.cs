@@ -24,6 +24,47 @@ namespace EducationalPlatform.Nehzat.API.Controllers
             _authService = authService;
         }
 
+        private string Authority =>
+            (_configuration["Otuh2Bff:Authority"] ?? _configuration["Oidc:Authority"] ?? "https://api.nehzat128.ir/oauth").TrimEnd('/');
+
+        [HttpGet("sso-status")]
+        [AllowAnonymous]
+        public IActionResult SsoStatus() => Ok(new { enabled = true });
+
+        /// <summary>Starts SSO login via the OAuth login UI and returns to the SPA callback.</summary>
+        [HttpGet("sso-login")]
+        [AllowAnonymous]
+        public IActionResult SsoLogin([FromQuery] string? returnTo)
+        {
+            var callback = _configuration["Otuh2Bff:RedirectUri"] ?? "https://api.nehzat128.ir/nehzat-plus/auth/otuh2/callback";
+            if (!string.IsNullOrEmpty(returnTo))
+                callback += (callback.Contains('?') ? "&" : "?") + "returnTo=" + Uri.EscapeDataString(returnTo);
+            return Redirect($"{Authority}/auth/login?returnUrl={Uri.EscapeDataString(callback)}");
+        }
+
+        /// <summary>Receives the OAuth login result and hands the token to the SPA callback route.</summary>
+        [HttpGet("otuh2/callback")]
+        [AllowAnonymous]
+        public IActionResult SsoCallback([FromQuery(Name = "access_token")] string? accessToken, [FromQuery] string? returnTo)
+        {
+            var frontendCallback = _configuration["Otuh2Bff:FrontendCallbackUrl"] ?? "https://app.nehzat128.ir/nehzat-plus/#/auth/callback";
+            var frontendLogin = _configuration["Otuh2Bff:FrontendLoginUrl"] ?? "https://app.nehzat128.ir/nehzat-plus/#/auth/login";
+            if (string.IsNullOrEmpty(accessToken))
+                return Redirect(frontendLogin);
+            var target = frontendCallback + (frontendCallback.Contains('?') ? "&" : "?") + "token=" + Uri.EscapeDataString(accessToken);
+            if (!string.IsNullOrEmpty(returnTo))
+                target += "&returnTo=" + Uri.EscapeDataString(returnTo);
+            return Redirect(target);
+        }
+
+        [HttpGet("otuh2/logout")]
+        [AllowAnonymous]
+        public IActionResult SsoLogout()
+        {
+            var frontendLogin = _configuration["Otuh2Bff:FrontendLoginUrl"] ?? "https://app.nehzat128.ir/nehzat-plus/#/auth/login";
+            return Redirect($"{Authority}/connect/logout?post_logout_redirect_uri={Uri.EscapeDataString(frontendLogin)}");
+        }
+
     [HttpPost("login")]
     [AllowAnonymous]
     public async Task<IActionResult> Login([FromBody] LoginRequestDto request)

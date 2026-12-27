@@ -187,7 +187,6 @@ builder.Services.AddHostedService<OrderExpiryService>();
 
 // Swagger/OpenAPI — circular references در EF Core navigation properties
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddOpenApi();
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
     o.SerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
@@ -217,6 +216,13 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+// The API is published under a sub-path (e.g. /nehzat-plus) behind IIS.
+var pathBase = app.Configuration["PathBase"];
+if (!string.IsNullOrEmpty(pathBase))
+{
+    app.UsePathBase(pathBase);
+}
 
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
@@ -255,7 +261,6 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 app.MapControllers();
-app.MapOpenApi("/openapi/v1.json");
 app.MapHub<NotificationHub>("/hubs/notifications");
 
 using (var scope = app.Services.CreateScope())
