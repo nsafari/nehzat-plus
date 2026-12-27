@@ -51,7 +51,7 @@ namespace EducationalPlatform.Nehzat.API.Controllers
             var frontendLogin = _configuration["Otuh2Bff:FrontendLoginUrl"] ?? "https://app.nehzat128.ir/nehzat-plus/#/auth/login";
             if (string.IsNullOrEmpty(accessToken))
                 return Redirect(frontendLogin);
-            var target = frontendCallback + (frontendCallback.Contains('?') ? "&" : "?") + "token=" + Uri.EscapeDataString(accessToken);
+            var target = frontendCallback + (frontendCallback.Contains('?') ? "&" : "?") + "access_token=" + Uri.EscapeDataString(accessToken);
             if (!string.IsNullOrEmpty(returnTo))
                 target += "&returnTo=" + Uri.EscapeDataString(returnTo);
             return Redirect(target);
