@@ -1,12 +1,16 @@
 // Admin personnel model types
 export type {
   Coach,
+  CoachFileDto,
+  TrainingSampleDto,
+  TrainingSummaryDto,
   CreateCoachPayload,
   Student,
   CreateStudentPayload,
   UpdateStudentPayload,
   BranchManager,
   CreateBranchManagerPayload,
+  UpdateBranchManagerPayload,
   Branch,
   CreateBranchPayload,
   UpdateBranchPayload,

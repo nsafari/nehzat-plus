@@ -6,6 +6,9 @@ import {
   AssignmentGrading,
   BranchManager,
   Coach,
+  CoachFileDto,
+  TrainingSampleDto,
+  TrainingSummaryDto,
   CreatedUser,
   CreateBranchManagerPayload,
   CreateCoachPayload,
@@ -23,6 +26,7 @@ import {
   Teacher,
   TeacherDashboardSummary,
   UpdateTeacherPayload,
+  UpdateBranchManagerPayload,
 } from '../../models/lesson-planner.models';
 
 export abstract class AdminUsersApi {
@@ -32,15 +36,33 @@ export abstract class AdminUsersApi {
   abstract createUser(payload: CreateUserPayload): Observable<CreatedUser>;
 
   abstract getCoaches(): Observable<Coach[]>;
+  abstract getMyCoaches(): Observable<Coach[]>;
+  abstract createMyCoach(payload: CreateCoachPayload): Observable<Coach>;
+  abstract updateMyCoach(id: number, payload: Partial<CreateCoachPayload>): Observable<Coach>;
+  abstract deleteMyCoach(id: number): Observable<ApiMessageResponse>;
+
   abstract createCoach(payload: CreateCoachPayload): Observable<Coach>;
   abstract updateCoach(id: number, payload: Partial<CreateCoachPayload>): Observable<Coach>;
   abstract deleteCoach(id: number): Observable<ApiMessageResponse>;
+  abstract getCoachFiles(coachId: number): Observable<CoachFileDto[]>;
+  abstract uploadCoachFile(coachId: number, title: string, file: File): Observable<CoachFileDto>;
+  abstract deleteCoachFile(coachId: number, fileId: number): Observable<void>;
+
+  abstract addTrainingSample(file: File, text: string, coachId?: number): Observable<TrainingSampleDto>;
+  abstract getTrainingSamples(coachId?: number): Observable<TrainingSampleDto[]>;
+  abstract deleteTrainingSample(sampleId: number): Observable<void>;
+  abstract getTrainingSummary(): Observable<TrainingSummaryDto>;
 
   abstract getBranchManagers(): Observable<BranchManager[]>;
+  abstract getMyBranchManagers(): Observable<BranchManager[]>;
+  abstract createMyBranchManager(payload: CreateBranchManagerPayload): Observable<BranchManager>;
+  abstract updateMyBranchManager(id: number, payload: UpdateBranchManagerPayload): Observable<BranchManager>;
+  abstract deleteMyBranchManager(id: number): Observable<ApiMessageResponse>;
+
   abstract createBranchManager(payload: CreateBranchManagerPayload): Observable<BranchManager>;
   abstract updateBranchManager(
     id: number,
-    payload: Partial<CreateBranchManagerPayload>,
+    payload: UpdateBranchManagerPayload,
   ): Observable<BranchManager>;
   abstract deleteBranchManager(id: number): Observable<ApiMessageResponse>;
 

@@ -2,6 +2,8 @@
 
 Two sub-projects: `backend/` (ASP.NET Core 10, Clean Architecture) and `frontend/` (Angular 21). Both run with zero infrastructure — `dotnet run` and `npm start` are all you need.
 
+> **Morabbi (third runtime)**: the `/coach` route integrates the Morabbi product — an independent backend on `:3010` whose source lives at `D:\morabbi` (outside this repo, no git). Integration code: `frontend/src/app/features/coach/morabbi/`. `MorabbiApiService` MUST use `new HttpClient(inject(HttpBackend))` to bypass Nehzat's global auth interceptor (see root `AGENTS.md` → "Morabbi" section for the full picture).
+
 ---
 
 ## Backend — ASP.NET Core 10 + EF Core + SQL Server
@@ -9,7 +11,7 @@ Two sub-projects: `backend/` (ASP.NET Core 10, Clean Architecture) and `frontend
 ### Database
 - SQL Server via Windows auth: `Server=.;Database=LessonPlanner;Trusted_Connection=True;TrustServerCertificate=True`
 - Dev database: `LessonPlanner_Dev` (in `appsettings.Development.json`)
-- `EnsureCreated()` on startup (no migrations). `--seed` flag drops + recreates.
+- Startup DB lifecycle (Program.cs): missing DB → `Migrate()`; existing DB with EF history → apply pending migrations; legacy `EnsureCreated` DB that already has tables → adopted as-is; existing empty DB → `Migrate()`. `--seed` flag drops + recreates.
 
 ### Auth — OTUH2 OIDC (CRITICAL)
 - **Production**: JWT Bearer validated against OTUH2 Authority (`https://api.nehzat128.ir/oauth`)
@@ -18,7 +20,7 @@ Two sub-projects: `backend/` (ASP.NET Core 10, Clean Architecture) and `frontend
 - Token type MUST be `at+jwt` (gateway rejects typed JWT)
 - Claims mapping: `sub` → username, `userId` → user ID, `role` (NOT `ClaimTypes.Role`)
 - `OidcSyncMiddleware` auto-creates a local `User` row on first authenticated request
-- `AuthController` has only `SignUp` — sign-in is entirely delegated to OTUH2
+- Sign-in is delegated to OTUH2 (redirect flow); `AuthController` also exposes `/login` — a **dev-only** mock sign-in hard-gated on `Development` + `DevAuth:UseMockAuth` (accounts from `DevAuth:Accounts`) — plus `/signup`, `/register`, and `/qr/*` endpoints
 
 ### User entity quirks
 - `OidcSubject` field replaces the old `PasswordHash` — users have no local password
@@ -95,7 +97,7 @@ With `MockAuthHandler` enabled, any username/password works — the handler alwa
 - **`AdminController.cs`**: was ~1K+ lines, now split into 8 domain sub-controllers (`AdminBranches*`, `AdminCourses*`, `AdminCoaches*`, `AdminBranchManagers*`, `AdminParents*`, `AdminEvaluators*`, `AdminStudents*`, `AdminStatistics*`)
 - **CSV columns**: `Parent.StudentIds` was a comma-separated CSV column — already migrated to `ParentStudent` junction table (`Nehzat_parent_students`).
 - **One default branch**: multi-branch workflows are only partially implemented
-- **`EnsureCreated()`**: no migration history; schema changes require manual DB drops or `--seed`
+- **DB lifecycle**: migrations apply on startup (missing DB or existing EF history); legacy `EnsureCreated` DBs with tables are adopted, not migrated. `--seed` drops + recreates.
 - **Backend csproj**: had `Microsoft.EntityFrameworkCore.Sqlite` — replaced with `SqlServer`. If you see Sqlite package added back, remove it.
 
 ---
@@ -164,6 +166,7 @@ With `MockAuthHandler` enabled, any username/password works — the handler alwa
 | `docs/quran-analysis/01-text-4-surahs.md` | متن کامل ۴ سوره (رسم‌الخط عثمانی) |
 | `docs/quran-analysis/analyze.py` | اسکریپت تحلیل (نیاز به بازنویسی با Quranic Arabic Corpus) |
 | `docs/quran-analysis/analysis-results.json` | نتایج خام تحلیل |
+| `docs/quran-analysis/TADABBUR_METHOD.md` | الگوریتم و روش‌شناسی تدبر (۱۰ مرحله + کنترل کیفیت) — الگوی استاندارد برای تدبر سوره‌ها |
 
 ### ۴ سوره اصلی حلقه‌ها
 - نوح (۷۱) | حشر (۵۹) | فتح (۴۸) | حجرات (۴۹)

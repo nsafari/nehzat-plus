@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.OpenApi;
 using EducationalPlatform.Nehzat.API.Hubs;
 using EducationalPlatform.Nehzat.API.Middleware;
 using EducationalPlatform.Nehzat.API.Security;
+using EducationalPlatform.Nehzat.API.Services;
 using EducationalPlatform.Nehzat.Application.Interfaces;
 using EducationalPlatform.Nehzat.Infrastructure.BackgroundServices;
 using EducationalPlatform.Nehzat.Infrastructure.Clients;
@@ -61,7 +63,8 @@ builder.Services.AddAuthentication(options =>
     if (useMockAuth)
     {
         var devKey = devAuthConfig["DevAuthKey"]
-            ?? throw new InvalidOperationException("DevAuth:DevAuthKey is required when DevAuth:UseMockAuth is true");
+            ?? Environment.GetEnvironmentVariable("NEHZAT_DEV_AUTH_KEY")
+            ?? throw new InvalidOperationException("DevAuth:DevAuthKey (or NEHZAT_DEV_AUTH_KEY env var) is required when DevAuth:UseMockAuth is true");
         var issuer = devAuthConfig["Issuer"] ?? "http://localhost:3000";
         var audience = devAuthConfig["Audience"] ?? "http://localhost:3000";
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(devKey));
@@ -90,7 +93,14 @@ builder.Services.AddAuthentication(options =>
 
 builder.Services.AddSingleton<IDevTokenService, DevTokenService>();
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    // Default-deny: any endpoint without an explicit authorization attribute
+    // (and without [AllowAnonymous]) requires an authenticated user.
+    options.FallbackPolicy = new AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+});
 
 var otuh2ClientConfig = builder.Configuration.GetSection("Otuh2Client");
 var otuh2BaseUrl = otuh2ClientConfig["BaseUrl"] ?? oidcConfig["Authority"] ?? "http://localhost:5000";
@@ -115,6 +125,7 @@ builder.Services.AddScoped<IAssessmentService, AssessmentService>();
 builder.Services.AddScoped<IMadrasahService, MadrasahService>();
 builder.Services.AddScoped<ICurriculumService, CurriculumService>();
 builder.Services.AddScoped<IRingService, RingService>();
+builder.Services.AddScoped<INotificationBroadcaster, NotificationBroadcaster>();
 builder.Services.AddScoped<ISkillProgressService, SkillProgressService>();
 builder.Services.AddScoped<ISpiritualCatalogService, SpiritualCatalogService>();
 builder.Services.AddScoped<ISpiritualEntryService, SpiritualEntryService>();
@@ -181,6 +192,7 @@ builder.Services.AddHttpClient("OSRM", client =>
 });
 
 builder.Services.AddScoped<INotificationService, NotificationService>();
+builder.Services.AddScoped<IFcmPushService, FcmPushService>();
 builder.Services.AddScoped<ICourierReportService, CourierReportService>();
 builder.Services.AddHostedService<LocationCleanupService>();
 builder.Services.AddHostedService<OrderExpiryService>();
@@ -265,14 +277,85 @@ app.MapHub<NotificationHub>("/hubs/notifications");
 
 using (var scope = app.Services.CreateScope())
 {
+    var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
+    // Database lifecycle (safe adoption of legacy EnsureCreated databases):
+    //  - Missing DB:            create via real migrations when available
+    //  - Existing DB w/ history: apply pending migrations
+    //  - Existing DB w/o history (legacy EnsureCreated, has tables): leave as-is
+    //  - Existing empty DB:     create via migrations
     if (args.Contains("--seed"))
     {
         db.Database.EnsureDeleted();
+        if (db.Database.GetMigrations().Any()) db.Database.Migrate();
+        else db.Database.EnsureCreated();
+    }
+    else
+    {
+        try
+        {
+            if (db.Database.GetAppliedMigrations().Any())
+            {
+                if (db.Database.GetPendingMigrations().Any()) db.Database.Migrate();
+            }
+            else if (!HasTables(db))
+            {
+                if (db.Database.GetMigrations().Any()) db.Database.Migrate();
+                else db.Database.EnsureCreated();
+            }
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 918)
+        {
+            if (db.Database.GetMigrations().Any()) db.Database.Migrate();
+            else db.Database.EnsureCreated();
+        }
     }
 
-    db.Database.EnsureCreated();
+    // Idempotent: create Nehzat_coach_files if missing (legacy EnsureCreated DBs never get Migrate())
+    try
+    {
+        db.Database.ExecuteSqlRaw(@"
+            IF NOT EXISTS (SELECT 1 FROM sys.tables t INNER JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'nehzat' AND t.name = 'Nehzat_coach_files')
+            BEGIN
+                CREATE TABLE [nehzat].[Nehzat_coach_files] (
+                    [Id] int NOT NULL IDENTITY(1,1),
+                    [CoachId] int NOT NULL,
+                    [Title] nvarchar(200) NOT NULL,
+                    [FileName] nvarchar(300) NOT NULL,
+                    [StoredPath] nvarchar(500) NOT NULL,
+                    [ContentType] nvarchar(100) NOT NULL,
+                    [Kind] nvarchar(20) NOT NULL,
+                    [SizeBytes] bigint NOT NULL,
+                    [CreatedAt] datetime2 NOT NULL,
+                    CONSTRAINT [PK_Nehzat_coach_files] PRIMARY KEY ([Id]),
+                    CONSTRAINT [FK_Nehzat_coach_files_Nehzat_coaches_CoachId] FOREIGN KEY ([CoachId]) REFERENCES [nehzat].[Nehzat_coaches] ([Id]) ON DELETE CASCADE
+                );
+                CREATE INDEX [IX_Nehzat_coach_files_CoachId] ON [nehzat].[Nehzat_coach_files]([CoachId]);
+            END;");
+    }
+    catch (Exception ddlEx) { logger.LogWarning("coach_files DDL skip: {Msg}", ddlEx.Message); }
+
+    // Idempotent: create Nehzat_training_samples if missing (Whisper fine-tuning corpus)
+    try
+    {
+        db.Database.ExecuteSqlRaw(@"
+            IF NOT EXISTS (SELECT 1 FROM sys.tables t INNER JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'nehzat' AND t.name = 'Nehzat_training_samples')
+            BEGIN
+                CREATE TABLE [nehzat].[Nehzat_training_samples] (
+                    [Id] int NOT NULL IDENTITY(1,1),
+                    [AudioPath] nvarchar(500) NOT NULL,
+                    [Text] nvarchar(2000) NOT NULL,
+                    [CoachName] nvarchar(200) NOT NULL,
+                    [CoachId] int NULL,
+                    [DurationSec] int NULL,
+                    [CreatedAt] datetime2 NOT NULL,
+                    CONSTRAINT [PK_Nehzat_training_samples] PRIMARY KEY ([Id])
+                );
+                CREATE INDEX [IX_Nehzat_training_samples_CoachId] ON [nehzat].[Nehzat_training_samples]([CoachId]);
+            END;");
+    }
+    catch (Exception ddlEx) { logger.LogWarning("training_samples DDL skip: {Msg}", ddlEx.Message); }
 
     var userService = scope.ServiceProvider.GetRequiredService<IUserService>();
     // Users are synced from OTUH2 via OidcSyncMiddleware on first request
@@ -284,11 +367,11 @@ using (var scope = app.Services.CreateScope())
         try
         {
             await branchService.CreateAsync("شعبه مرکزی", "تهران", "شعبه اصلی و مرکزی");
-            Console.WriteLine("✅ شعبه پیش‌فرض (شعبه مرکزی) ایجاد شد");
+            logger.LogInformation("✅ شعبه پیش‌فرض (شعبه مرکزی) ایجاد شد");
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"⚠️ خطا در ایجاد شعبه پیش‌فرض: {ex.Message}");
+            logger.LogWarning("⚠️ خطا در ایجاد شعبه پیش‌فرض: {Message}", ex.Message);
         }
     }
 
@@ -333,10 +416,13 @@ using (var scope = app.Services.CreateScope())
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"⚠️ OTUH2 role seeding failed: {ex.Message}");
+            logger.LogWarning("⚠️ OTUH2 role seeding failed: {Message}", ex.Message);
             await taskLogService.LogErrorAsync("Otuh2RoleSeeder", ex);
         }
     });
 }
 
 app.Run();
+
+static bool HasTables(AppDbContext db)
+    => db.Database.SqlQueryRaw<int>("SELECT 1 AS [Value] FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'").Any();

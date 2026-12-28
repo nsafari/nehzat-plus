@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -25,6 +26,7 @@ public class AiService : IAiService
     private readonly string _embeddingModel;
     private readonly int _maxTokens;
     private readonly double _temperature;
+    private readonly string _transcribeUrl;
 
     public AiService(
         AppDbContext dbContext,
@@ -44,6 +46,7 @@ public class AiService : IAiService
         _embeddingModel = configuration["AI:EmbeddingModel"] ?? "text-embedding-3-small";
         _maxTokens = int.Parse(configuration["AI:MaxTokens"] ?? "2048");
         _temperature = double.Parse(configuration["AI:Temperature"] ?? "0.3");
+        _transcribeUrl = configuration["AI:TranscribeUrl"] ?? "";
     }
 
     public async Task<AiChatResponse> AskAsync(int userId, AiChatRequest request)
@@ -112,6 +115,77 @@ public class AiService : IAiService
         var result = await AskAsync(userId, request);
         await onTokenReceived(result.Response);
         return result;
+    }
+
+    public async Task<string> TranscribeAudioAsync(Stream audioStream, string fileName)
+    {
+        // Local (keyless) transcription server takes priority when configured.
+        if (!string.IsNullOrEmpty(_transcribeUrl))
+        {
+            using var localForm = new MultipartFormDataContent();
+            var localFile = new StreamContent(audioStream);
+            localFile.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            localForm.Add(localFile, "file", fileName);
+            localForm.Add(new StringContent("fa"), "language");
+
+            using var localRequest = new HttpRequestMessage(HttpMethod.Post, _transcribeUrl)
+            {
+                Content = localForm
+            };
+
+            try
+            {
+                using var localResponse = await _httpClient.SendAsync(localRequest);
+                var localJson = await localResponse.Content.ReadAsStringAsync();
+
+                if (!localResponse.IsSuccessStatusCode)
+                {
+                    _logger.LogError("Local transcription failed with status {StatusCode}: {Body}",
+                        localResponse.StatusCode,
+                        localJson.Length > 500 ? localJson[..500] : localJson);
+                    throw new InvalidOperationException("Local transcription request failed.");
+                }
+
+                var localResult = JsonSerializer.Deserialize<TranscribeResponse>(localJson);
+                return localResult?.Text ?? string.Empty;
+            }
+            catch (HttpRequestException ex)
+            {
+                _logger.LogError("Local transcription server unreachable at {Url}: {Msg}", _transcribeUrl, ex.Message);
+                throw new InvalidOperationException("Local transcription server is not reachable.");
+            }
+        }
+
+        // Fallback: OpenAI (requires API key).
+        if (string.IsNullOrEmpty(_apiKey))
+            throw new InvalidOperationException("AI key is not configured.");
+
+        using var form = new MultipartFormDataContent();
+        var fileContent = new StreamContent(audioStream);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue("audio/mpeg");
+        form.Add(fileContent, "file", fileName);
+        form.Add(new StringContent("whisper-1"), "model");
+        form.Add(new StringContent("fa"), "language");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/audio/transcriptions")
+        {
+            Content = form
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+
+        using var response = await _httpClient.SendAsync(request);
+        var responseJson = await response.Content.ReadAsStringAsync();
+
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogError("Transcription failed with status {StatusCode}: {Body}",
+                response.StatusCode,
+                responseJson.Length > 500 ? responseJson[..500] : responseJson);
+            throw new InvalidOperationException("Transcription request failed.");
+        }
+
+        var result = JsonSerializer.Deserialize<TranscribeResponse>(responseJson);
+        return result?.Text ?? string.Empty;
     }
 
     public async Task<List<ConversationDto>> GetConversationsAsync(int userId)
@@ -474,6 +548,12 @@ public class AiService : IAiService
             _logger.LogError(ex, "Embedding generation failed");
             return Array.Empty<float>();
         }
+    }
+
+    private class TranscribeResponse
+    {
+        [JsonPropertyName("text")]
+        public string? Text { get; set; }
     }
 
     private class OpenAiResponse

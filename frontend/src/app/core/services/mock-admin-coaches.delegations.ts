@@ -4,6 +4,9 @@ import { MockLessonPlannerApiBase, type MockApiCtor } from './mock-lesson-planne
 import {
   ApiMessageResponse,
   Coach,
+  CoachFileDto,
+  TrainingSampleDto,
+  TrainingSummaryDto,
   CreateCoachPayload,
   CreateStudentPayload,
   Student,
@@ -31,6 +34,34 @@ export function withAdminCoaches<T extends MockApiCtor>(Base: T) {
 
     deleteCoach(id: number): Observable<ApiMessageResponse> {
       return this.adminCoaches.deleteCoach(id);
+    }
+
+    getCoachFiles(coachId: number): Observable<CoachFileDto[]> {
+      return this.adminCoaches.getCoachFiles(coachId);
+    }
+
+    uploadCoachFile(coachId: number, title: string, file: File): Observable<CoachFileDto> {
+      return this.adminCoaches.uploadCoachFile(coachId, title, file);
+    }
+
+    deleteCoachFile(coachId: number, fileId: number): Observable<void> {
+      return this.adminCoaches.deleteCoachFile(coachId, fileId);
+    }
+
+    addTrainingSample(file: File, text: string, coachId?: number): Observable<TrainingSampleDto> {
+      return this.adminCoaches.addTrainingSample(file, text, coachId);
+    }
+
+    getTrainingSamples(coachId?: number): Observable<TrainingSampleDto[]> {
+      return this.adminCoaches.getTrainingSamples(coachId);
+    }
+
+    deleteTrainingSample(sampleId: number): Observable<void> {
+      return this.adminCoaches.deleteTrainingSample(sampleId);
+    }
+
+    getTrainingSummary(): Observable<TrainingSummaryDto> {
+      return this.adminCoaches.getTrainingSummary();
     }
 
     // ===== Students =====
